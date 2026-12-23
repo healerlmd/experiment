@@ -3,7 +3,16 @@ import io as sysio
 import numba
 import numpy as np
 
-from .rotate_iou import rotate_iou_gpu_eval
+try:
+    from .numba_cuda_compat import map_single_visible_context_to_logical_device
+    map_single_visible_context_to_logical_device()
+    from .rotate_iou import rotate_iou_gpu_eval
+except IndexError:
+    # Some hosted GPUs expose a CUDA context device ID outside Numba's device
+    # list. Reuse OpenPCDet's compiled overlap operator in that environment.
+    import warnings
+    warnings.warn('Numba CUDA device lookup failed; using the PyTorch rotated-IoU backend.')
+    from .rotate_iou_torch import rotate_iou_gpu_eval
 
 
 @numba.jit

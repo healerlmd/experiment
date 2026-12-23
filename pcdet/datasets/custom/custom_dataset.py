@@ -1,6 +1,7 @@
 import copy
 import pickle
 import os
+from pathlib import Path
 
 import numpy as np
 
@@ -84,6 +85,15 @@ class CustomDataset(DatasetTemplate):
 
         return len(self.custom_infos)
 
+    def _filter_gt_by_point_cloud_range(self, names, boxes):
+        point_cloud_range = np.asarray(self.dataset_cfg.POINT_CLOUD_RANGE, dtype=np.float32)
+        names = np.asarray(names)
+        boxes = np.asarray(boxes)
+        keep = box_utils.mask_boxes_outside_range_numpy(
+            boxes, point_cloud_range, use_center_to_filter=True
+        ) if len(boxes) else np.zeros((0,), dtype=np.bool_)
+        return names[keep], boxes[keep]
+
     def __getitem__(self, index):
         if self._merge_all_iters_to_one_epoch:
             index = index % len(self.custom_infos)
@@ -101,6 +111,8 @@ class CustomDataset(DatasetTemplate):
             annos = common_utils.drop_info_with_name(annos, name='DontCare')
             gt_names = annos['name']
             gt_boxes_lidar = annos['gt_boxes_lidar']
+            if not self.training and self.dataset_cfg.get('EVAL_FILTER_GT_BY_RANGE', False):
+                gt_names, gt_boxes_lidar = self._filter_gt_by_point_cloud_range(gt_names, gt_boxes_lidar)
             input_dict.update({
                 'gt_names': gt_names,
                 'gt_boxes': gt_boxes_lidar
@@ -131,6 +143,32 @@ class CustomDataset(DatasetTemplate):
 
         eval_det_annos = copy.deepcopy(det_annos)
         eval_gt_annos = [copy.deepcopy(info['annos']) for info in self.custom_infos]
+
+        if self.dataset_cfg.get('EVAL_FILTER_GT_BY_RANGE', False):
+            point_cloud_range = np.asarray(self.dataset_cfg.POINT_CLOUD_RANGE, dtype=np.float32)
+            before_counts = {}
+            after_counts = {}
+            for annos in eval_gt_annos:
+                names = np.asarray(annos['name'])
+                boxes = np.asarray(annos['gt_boxes_lidar'])
+                for name in class_names:
+                    before_counts[name] = before_counts.get(name, 0) + int(np.count_nonzero(names == name))
+
+                annos['name'], annos['gt_boxes_lidar'] = self._filter_gt_by_point_cloud_range(names, boxes)
+                for name in class_names:
+                    after_counts[name] = after_counts.get(name, 0) + int(np.count_nonzero(annos['name'] == name))
+
+            filtered_counts = {
+                name: {
+                    'before': before_counts.get(name, 0),
+                    'after': after_counts.get(name, 0),
+                    'removed': before_counts.get(name, 0) - after_counts.get(name, 0),
+                }
+                for name in class_names
+            }
+            if self.logger is not None:
+                self.logger.info('Evaluation GT filtered by point cloud range %s: %s',
+                                 point_cloud_range.tolist(), filtered_counts)
 
         if kwargs['eval_metric'] == 'kitti':
             ap_result_str, ap_dict = kitti_eval(eval_det_annos, eval_gt_annos, self.map_class_to_kitti)

@@ -10,6 +10,35 @@ from spconv.core import ConvAlgo
 import copy
 
 
+def sparse_max_pool_mask(sparse_tensor, max_pool):
+    """Return whether each input score equals its pooled value at the same coordinate."""
+    pooled_tensor = max_pool(sparse_tensor)
+
+    height, width = sparse_tensor.spatial_shape
+    coords = sparse_tensor.indices.to(torch.long)
+    pooled_coords = pooled_tensor.indices.to(torch.long)
+    coords_key = (coords[:, 0] * height + coords[:, 1]) * width + coords[:, 2]
+    pooled_key = (
+        (pooled_coords[:, 0] * height + pooled_coords[:, 1]) * width
+        + pooled_coords[:, 2]
+    )
+
+    sorted_pooled_key, sort_order = torch.sort(pooled_key)
+    max_mask = torch.zeros_like(sparse_tensor.features, dtype=torch.bool)
+    if sorted_pooled_key.numel() == 0:
+        return max_mask.squeeze(-1)
+
+    positions = torch.searchsorted(sorted_pooled_key, coords_key)
+    valid = positions < sorted_pooled_key.numel()
+    safe_positions = positions.clamp(max=sorted_pooled_key.numel() - 1)
+    valid &= sorted_pooled_key[safe_positions] == coords_key
+
+    if valid.any():
+        pooled_features = pooled_tensor.features[sort_order[safe_positions[valid]]]
+        max_mask[valid] = pooled_features == sparse_tensor.features[valid]
+    return max_mask.squeeze(-1)
+
+
 class SeparateHead(nn.Module):
     def __init__(self, input_channels, sep_head_dict, kernel_size, init_bias=-2.19, use_bias=False):
         super().__init__()
@@ -100,9 +129,16 @@ class VoxelNeXtHeadMaxPool(nn.Module):
         self.forward_ret_dict = {}
         self.build_losses()
         self.voxel_size_list = self.model_cfg.VOXEL_SIZE_EACH_HEAD
-        kernel_size_list = self.model_cfg.KERNEL_SIZE_EACH_HEAD
-        self.max_pool_list = [spconv.SparseMaxPool2d(k, 1, 1, subm=True, algo=ConvAlgo.Native, indice_key='max_pool_head%d'%i) for i, k in enumerate(kernel_size_list)]
+        self.kernel_size_list = self.model_cfg.KERNEL_SIZE_EACH_HEAD
+        self.max_pool_list = nn.ModuleList([
+            spconv.SparseMaxPool2d(
+                k, 1, k // 2, algo=ConvAlgo.Native,
+                indice_key='max_pool_head%d' % i
+            )
+            for i, k in enumerate(self.kernel_size_list)
+        ])
         self.easy_head = self.model_cfg.get('EASY_HEAD', [])
+        self.maxpool_per_class = self.model_cfg.get('MAXPOOL_PER_CLASS', False)
 
     def build_losses(self):
         self.add_module('hm_loss_func', loss_utils.FocalLossSparse())
@@ -383,7 +419,8 @@ class VoxelNeXtHeadMaxPool(nn.Module):
             mask = (scores > score_thresh).squeeze(-1)
             if mask.sum() == 0:
                 continue
-            scores = scores[mask].squeeze(-1)
+            # Boolean filtering may leave exactly one candidate. Keep a vector.
+            scores = scores[mask].reshape(-1)
             inds = inds[mask]
             class_ids = class_ids[mask]
             batch_indice = torch.arange(x.batch_size, device=x.indices.device).unsqueeze(-1).repeat(1, K)[mask].reshape(-1)
@@ -399,10 +436,10 @@ class VoxelNeXtHeadMaxPool(nn.Module):
 
             selected = torch.zeros(scores.shape[0], device=scores.device)
             for cls in range(self.num_class):
-                if mask_cls.sum() == 0:
-                    continue
                 mask_cls = class_ids == cls
-                scores_cls = torch.pow(scores[mask_cls], 1 - self.rectifier[cls]) * torch.pow(iou_preds[mask_cls].squeeze(-1), self.rectifier[cls])
+                if not mask_cls.any():
+                    continue
+                scores_cls = torch.pow(scores[mask_cls], 1 - self.rectifier[cls]) * torch.pow(iou_preds[mask_cls].reshape(-1), self.rectifier[cls])
                 scores[mask_cls] = scores_cls
 
                 voxel_size = self.voxel_size_list[cls]
@@ -418,9 +455,12 @@ class VoxelNeXtHeadMaxPool(nn.Module):
                     spatial_shape=spatial_shape,
                     batch_size=batch_size
                 )
-                max_pool = spconv.SparseMaxPool2d(self.kernel_size_list[cls], 1, 1, subm=True, algo=ConvAlgo.Native, indice_key='max_pool')
-                x_hm_max = max_pool(x_hm, True)
-                selected[mask_cls] += (x_hm_max.features == x_hm.features).squeeze(-1)
+                max_pool = spconv.SparseMaxPool2d(
+                    self.kernel_size_list[cls], 1,
+                    self.kernel_size_list[cls] // 2,
+                    algo=ConvAlgo.Native, indice_key='max_pool'
+                )
+                selected[mask_cls] += sparse_max_pool_mask(x_hm, max_pool)
 
             selected = selected>=1
             pred_dict = head(x, skip_key=skip_key)
@@ -442,7 +482,8 @@ class VoxelNeXtHeadMaxPool(nn.Module):
             box_part_list = [xs, ys, center_z, dim, angle]
             final_box_preds = torch.cat((box_part_list), dim=-1)
             final_class_ids = class_ids[selected]
-            final_scores = scores[selected].squeeze(-1)
+            # Keep scores one-dimensional even when exactly one candidate remains.
+            final_scores = scores[selected].reshape(-1)
 
             mask = (final_box_preds[..., :3] >= post_center_limit_range[:3]).all(1)
             mask &= (final_box_preds[..., :3] <= post_center_limit_range[3:]).all(1)
@@ -463,9 +504,17 @@ class VoxelNeXtHeadMaxPool(nn.Module):
                 ret_dict[k]['pred_labels'].append(_labels)
 
         for k in range(batch_size):
-            ret_dict[k]['pred_scores'] = torch.cat(ret_dict[k]['pred_scores'], dim=0)
-            ret_dict[k]['pred_boxes'] = torch.cat(ret_dict[k]['pred_boxes'], dim=0)
-            ret_dict[k]['pred_labels'] = torch.cat(ret_dict[k]['pred_labels'], dim=0) + 1
+            if ret_dict[k]['pred_scores']:
+                ret_dict[k]['pred_scores'] = torch.cat(ret_dict[k]['pred_scores'], dim=0)
+                ret_dict[k]['pred_boxes'] = torch.cat(ret_dict[k]['pred_boxes'], dim=0)
+                ret_dict[k]['pred_labels'] = torch.cat(ret_dict[k]['pred_labels'], dim=0) + 1
+            else:
+                box_dim = 9 if 'vel' in self.separate_head_cfg.HEAD_ORDER else 7
+                ret_dict[k]['pred_scores'] = x.features.new_zeros((0,))
+                ret_dict[k]['pred_boxes'] = x.features.new_zeros((0, box_dim))
+                ret_dict[k]['pred_labels'] = torch.zeros(
+                    (0,), dtype=torch.long, device=x.features.device
+                )
 
         data_dict['final_box_dicts'] = ret_dict
 
@@ -491,50 +540,82 @@ class VoxelNeXtHeadMaxPool(nn.Module):
             mask = (scores > score_thresh).squeeze(-1)
             if mask.sum() == 0:
                 continue
-            scores = scores[mask].squeeze(-1)
+            # Boolean filtering may leave exactly one candidate. Keep a vector.
+            scores = scores[mask].reshape(-1)
             inds = inds[mask]
             class_ids = class_ids[mask]
             batch_indice = torch.arange(x.batch_size, device=x.indices.device).unsqueeze(-1).repeat(1, K)[mask].reshape(-1)
             spatial_idx = self.gather_feat(spatial_indices, inds, batch_size, batch_index, batch_indice)
-            skip_key = ['hm']
-            max_pool = self.max_pool_list[idx]
-
-            if idx in self.easy_head:
-                indices = self.gather_feat(x.indices, inds, batch_size, batch_index, batch_indice)
-                indices[:, 0] = indices[:, 0] * 2 + class_ids
-            else:
-                voxel_size = self.voxel_size_list[idx]
+            if self.maxpool_per_class:
                 center = head.center(x).features
-                center = self.gather_feat(center, inds, batch_size, batch_index, batch_indice) #.view(-1, 2) #.permute(2, 0, 1).view(2, -1).permute(1, 0)
+                center = self.gather_feat(center, inds, batch_size, batch_index, batch_indice)
                 xs = (spatial_idx[:, -1:] + center[:, 0:1]) * self.feature_map_stride * self.voxel_size[0] + self.point_cloud_range[0]
                 ys = (spatial_idx[:, -2:-1] + center[:, 1:2]) * self.feature_map_stride * self.voxel_size[1] + self.point_cloud_range[1]
                 xys = torch.cat([xs, ys], dim=-1)
 
-                indices = (xys - xys.min(0)[0]) / voxel_size
-                bs_idx = batch_indice * 2 + class_ids
-                indices = torch.cat([bs_idx.unsqueeze(-1), indices], dim=1).round().int()
-                skip_key.append('center')
+                # Each class gets its own sparse score map and MaxPool settings.
+                selected = torch.zeros(scores.shape[0], dtype=torch.bool, device=scores.device)
+                for cls in range(len(self.class_names_each_head[idx])):
+                    class_mask = class_ids == cls
+                    if not class_mask.any():
+                        continue
 
-            spatial_shape = indices.max(0)[0][1:].int() + 1
-            x_hm = spconv.SparseConvTensor(
-                features=scores.unsqueeze(-1),
-                indices=indices,
-                spatial_shape=spatial_shape,
-                batch_size=batch_size * 2
-            )
-            x_hm_max = max_pool(x_hm, True)
-            selected = (x_hm_max.features == x_hm.features).squeeze(-1)
+                    class_xys = xys[class_mask]
+                    class_indices = (class_xys - class_xys.min(0)[0]) / self.voxel_size_list[cls]
+                    class_batch_indices = batch_indice[class_mask]
+                    class_indices = torch.cat(
+                        [class_batch_indices.unsqueeze(-1), class_indices], dim=1
+                    ).round().int()
+                    spatial_shape = class_indices[:, 1:].max(0)[0] + 1
+                    x_hm = spconv.SparseConvTensor(
+                        features=scores[class_mask].unsqueeze(-1),
+                        indices=class_indices,
+                        spatial_shape=spatial_shape,
+                        batch_size=batch_size
+                    )
+                    selected[class_mask] = sparse_max_pool_mask(
+                        x_hm, self.max_pool_list[cls]
+                    )
 
-            pred_dict = head(x, skip_key=skip_key)
+                pred_dict = head(x, skip_key=['hm', 'center'])
+            else:
+                # Keep the original per-head MaxPool path for existing model configs.
+                skip_key = ['hm']
+                max_pool = self.max_pool_list[idx]
+
+                if idx in self.easy_head:
+                    indices = self.gather_feat(x.indices, inds, batch_size, batch_index, batch_indice)
+                    indices[:, 0] = indices[:, 0] * 2 + class_ids
+                else:
+                    voxel_size = self.voxel_size_list[idx]
+                    center = head.center(x).features
+                    center = self.gather_feat(center, inds, batch_size, batch_index, batch_indice)
+                    xs = (spatial_idx[:, -1:] + center[:, 0:1]) * self.feature_map_stride * self.voxel_size[0] + self.point_cloud_range[0]
+                    ys = (spatial_idx[:, -2:-1] + center[:, 1:2]) * self.feature_map_stride * self.voxel_size[1] + self.point_cloud_range[1]
+                    xys = torch.cat([xs, ys], dim=-1)
+                    indices = (xys - xys.min(0)[0]) / voxel_size
+                    bs_idx = batch_indice * 2 + class_ids
+                    indices = torch.cat([bs_idx.unsqueeze(-1), indices], dim=1).round().int()
+                    skip_key.append('center')
+
+                spatial_shape = indices.max(0)[0][1:].int() + 1
+                x_hm = spconv.SparseConvTensor(
+                    features=scores.unsqueeze(-1),
+                    indices=indices,
+                    spatial_shape=spatial_shape,
+                    batch_size=batch_size * 2
+                )
+                selected = sparse_max_pool_mask(x_hm, max_pool)
+                pred_dict = head(x, skip_key=skip_key)
+
             center_z = pred_dict['center_z']
             dim = pred_dict['dim']
             rot_cos = pred_dict['rot'][:, 0].unsqueeze(dim=1)
             rot_sin = pred_dict['rot'][:, 1].unsqueeze(dim=1)
-            vel = pred_dict['vel'] if 'vel' in self.separate_head_cfg.HEAD_ORDER else None
 
-            if not 'center' in skip_key:
+            if not self.maxpool_per_class and 'center' not in skip_key:
                 center = pred_dict['center']
-                center = self.gather_feat(center, inds, batch_size, batch_index, batch_indice) #.view(-1, 2)
+                center = self.gather_feat(center, inds, batch_size, batch_index, batch_indice)
                 xs = (spatial_idx[:, -1:] + center[:, 0:1]) * self.feature_map_stride * self.voxel_size[0] + self.point_cloud_range[0]
                 ys = (spatial_idx[:, -2:-1] + center[:, 1:2]) * self.feature_map_stride * self.voxel_size[1] + self.point_cloud_range[1]
 
@@ -544,15 +625,20 @@ class VoxelNeXtHeadMaxPool(nn.Module):
             rot_cos = self.gather_feat(rot_cos, inds, batch_size, batch_index, batch_indice)[selected] #.view(-1, 1)[selected]
             center_z = self.gather_feat(center_z, inds, batch_size, batch_index, batch_indice)[selected] #.view(-1, 1)[selected]
             dim = self.gather_feat(dim, inds, batch_size, batch_index, batch_indice)[selected].exp() #.view(-1, 3)[selected].exp()
-            vel = self.gather_feat(vel, inds, batch_size, batch_index, batch_indice)[selected] #.view(-1, 2)[selected]
             bs_indice = batch_indice[selected]
 
             angle = torch.atan2(rot_sin, rot_cos)
 
-            box_part_list = [xs, ys, center_z, dim, angle, vel]
+            box_part_list = [xs, ys, center_z, dim, angle]
+            if 'vel' in self.separate_head_cfg.HEAD_ORDER:
+                vel = self.gather_feat(
+                    pred_dict['vel'], inds, batch_size, batch_index, batch_indice
+                )[selected]
+                box_part_list.append(vel)
             final_box_preds = torch.cat((box_part_list), dim=-1)
             final_class_ids = class_ids[selected]
-            final_scores = scores[selected].squeeze(-1)
+            # Keep scores one-dimensional even when exactly one candidate remains.
+            final_scores = scores[selected].reshape(-1)
 
             mask = (final_box_preds[..., :3] >= post_center_limit_range[:3]).all(1)
             mask &= (final_box_preds[..., :3] <= post_center_limit_range[3:]).all(1)
@@ -573,9 +659,17 @@ class VoxelNeXtHeadMaxPool(nn.Module):
                 ret_dict[k]['pred_labels'].append(_labels)
 
         for k in range(batch_size):
-            ret_dict[k]['pred_scores'] = torch.cat(ret_dict[k]['pred_scores'], dim=0)
-            ret_dict[k]['pred_boxes'] = torch.cat(ret_dict[k]['pred_boxes'], dim=0)
-            ret_dict[k]['pred_labels'] = torch.cat(ret_dict[k]['pred_labels'], dim=0) + 1
+            if ret_dict[k]['pred_scores']:
+                ret_dict[k]['pred_scores'] = torch.cat(ret_dict[k]['pred_scores'], dim=0)
+                ret_dict[k]['pred_boxes'] = torch.cat(ret_dict[k]['pred_boxes'], dim=0)
+                ret_dict[k]['pred_labels'] = torch.cat(ret_dict[k]['pred_labels'], dim=0) + 1
+            else:
+                box_dim = 9 if 'vel' in self.separate_head_cfg.HEAD_ORDER else 7
+                ret_dict[k]['pred_scores'] = x.features.new_zeros((0,))
+                ret_dict[k]['pred_boxes'] = x.features.new_zeros((0, box_dim))
+                ret_dict[k]['pred_labels'] = torch.zeros(
+                    (0,), dtype=torch.long, device=x.features.device
+                )
 
             if ret_dict[k]['pred_scores'].shape[0] > 500:
                 scores, idx = ret_dict[k]['pred_scores'].sort(descending=True)
@@ -600,6 +694,7 @@ class VoxelNeXtHeadMaxPool(nn.Module):
                 data_dict['gt_boxes'], num_voxels, spatial_indices, spatial_shape
             )
             self.forward_ret_dict['batch_index'] = batch_index
+            self.forward_ret_dict['voxel_indices'] = voxel_indices
             self.forward_ret_dict['target_dicts'] = target_dict
             self.forward_ret_dict['pred_dicts'] = pred_dicts
         else:

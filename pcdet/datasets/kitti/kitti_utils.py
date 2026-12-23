@@ -17,8 +17,8 @@ def transform_annotations_to_kitti_format(annos, map_name_to_kitti=None, info_wi
             anno['name'] = anno['gt_names']
             anno.pop('gt_names')
 
-        for k in range(anno['name'].shape[0]):
-            anno['name'][k] = map_name_to_kitti[anno['name'][k]]
+        # Allocate enough string storage: e.g. person (<U6) -> Pedestrian (<U10).
+        anno['name'] = np.asarray([map_name_to_kitti[name] for name in anno['name']], dtype=str)
 
         anno['bbox'] = np.zeros((len(anno['name']), 4))
         anno['bbox'][:, 2:4] = 50  # [0, 0, 50, 50]
