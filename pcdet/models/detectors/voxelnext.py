@@ -14,6 +14,10 @@ class VoxelNeXt(Detector3DTemplate):
 
         if self.training:
             loss, tb_dict, disp_dict = self.get_training_loss()
+            if 'b2_aux' in batch_dict:
+                aux = batch_dict['b2_aux']
+                loss = loss + aux
+                tb_dict.update(batch_dict['b2_stats'], b2_loss=aux.detach())
             ret_dict = {
                 'loss': loss
             }

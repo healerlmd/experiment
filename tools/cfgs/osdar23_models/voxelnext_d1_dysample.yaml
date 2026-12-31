@@ -1,0 +1,14 @@
+_BASE_CONFIG_: cfgs/osdar23_models/voxelnext_maxpool_classwise_x1536.yaml
+
+MODEL:
+    BACKBONE_3D:
+        NAME: VoxelResBackBone8xVoxelNeXtD1
+        D1:
+            ENABLED: True
+            GROUPS: 4
+            C5_GAIN: 0.10
+            C6_GAIN: 0.05
+            SINGLE_CORNER_GAIN: 0.25
+
+OPTIMIZATION:
+    NUM_EPOCHS: 160

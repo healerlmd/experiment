@@ -1,0 +1,24 @@
+# One C5 experiment based on the completed MeanVFE/class-wise max-pool run.
+_BASE_CONFIG_: cfgs/osdar23_models/voxelnext_maxpool_classwise_x1536.yaml
+
+MODEL:
+    BACKBONE_3D:
+        NAME: VoxelResBackBone8xVoxelNeXtStratified
+        STRATIFIED_ATTENTION:
+            ENABLED: True
+            DEPTH: 2
+            NUM_HEADS: 4
+            # C5 lattice dimensions in xyz order, with stride 16 on each axis.
+            WINDOW_SHAPE: [4, 4, 2]
+            LARGE_WINDOW_SHAPE: [8, 8, 4]
+            SAMPLE_SHAPE: [2, 2, 2]
+            MLP_RATIO: 2.0
+            QUERY_CHUNK_SIZE: 256
+            CHECKPOINT: True
+
+# A single 160-epoch fine-tune from the completed 160-epoch baseline.
+# New optimizer state. Peak LR is 20% of the baseline peak LR.
+OPTIMIZATION:
+    BATCH_SIZE_PER_GPU: 4
+    NUM_EPOCHS: 160
+    LR: 0.0006

@@ -1,0 +1,26 @@
+_BASE_CONFIG_: cfgs/osdar23_models/voxelnext_pvtransformer_classwise_x1536.yaml
+
+# PVT ablation with more points per voxel and explicit voxel-local geometry.
+# The voxel size and the rest of the detector remain inherited from the base.
+DATA_CONFIG:
+    DATA_PROCESSOR:
+        - NAME: mask_points_and_boxes_outside_range
+          REMOVE_OUTSIDE_BOXES: True
+        - NAME: shuffle_points
+          SHUFFLE_ENABLED: {
+            'train': True,
+            'test': True
+          }
+        - NAME: transform_points_to_voxels
+          VOXEL_SIZE: [0.2, 0.2, 0.3]
+          MAX_POINTS_PER_VOXEL: 16
+          MAX_NUMBER_OF_VOXELS: {
+            'train': 150000,
+            'test': 150000
+          }
+
+MODEL:
+    VFE:
+        USE_LOCAL_COORDS: True
+        CHECKPOINT_CHUNKS: True
+        VOXEL_CHUNK_SIZE: 4096

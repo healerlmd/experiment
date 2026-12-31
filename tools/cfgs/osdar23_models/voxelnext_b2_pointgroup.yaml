@@ -1,0 +1,17 @@
+_BASE_CONFIG_: cfgs/osdar23_models/voxelnext_maxpool_classwise_x1536.yaml
+
+MODEL:
+    BACKBONE_3D:
+        B2:
+            ENABLED: True
+            MODE: both  # evaluation only: both, original, shifted, disabled
+            HIDDEN: 64
+            RADII: [1.5, 0.6]  # original and shifted xyz in metres
+            MIN_GROUP: 2
+            PREPARE_EPOCHS: 20
+            CLASS_WEIGHTS: [0.1, 1.0, 1.0, 1.0, 1.0]  # background then CLASS_NAMES
+            LOSS_WEIGHTS: [1.0, 0.1, 0.2, 0.5]  # semantic, xyz L1 (m), direction, score
+
+OPTIMIZATION:
+    PASS_EPOCH_TO_MODEL: True
+    NUM_EPOCHS: 160

@@ -1,0 +1,13 @@
+_BASE_CONFIG_: cfgs/osdar23_models/voxelnext_maxpool_classwise_x1536.yaml
+
+MODEL:
+    DENSE_HEAD:
+        NAME: VoxelNeXtHeadC2HigherHRNet
+        C2:
+            ENABLED: True
+            C3_CHANNELS: 64
+            NUM_BASIC_BLOCKS: 4
+            FINE_LOSS_WEIGHT: 1.0
+
+OPTIMIZATION:
+    NUM_EPOCHS: 160

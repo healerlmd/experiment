@@ -1,0 +1,29 @@
+_BASE_CONFIG_: cfgs/osdar23_models/voxelnext_pvtransformer_classwise_x1536.yaml
+
+MODEL:
+    BACKBONE_3D:
+        NAME: VoxelResBackBone8xVoxelNeXtLION
+        LOCAL_GLOBAL_FUSION:
+            ENABLED: False
+            STAGE: 4
+            CHANNELS: 128
+            WINDOW_SHAPE: [13, 13, 5]
+            GROUP_SIZE: 2048
+            DIRECTION: ['x', 'y']
+            BIDIRECTIONAL: True
+            SHIFT: False
+            FUSION_TYPE: gated
+            LAYER_SCALE_INIT: 0.01
+            D_STATE: 16
+            D_CONV: 4
+            EXPAND: 2
+            CHECKPOINT: True
+        MULTI_SCALE_FUSION:
+            ENABLED: True
+            SCALES: [1, 2, 4]
+            CHANNELS: 128
+            HIDDEN_CHANNELS: 64
+            ALIGNMENT: bilinear
+            USE_SCALE_GATE: True
+            USE_RESIDUAL: True
+            LAYER_SCALE_INIT: 0.01

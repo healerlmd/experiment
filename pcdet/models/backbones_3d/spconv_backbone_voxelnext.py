@@ -146,6 +146,13 @@ class VoxelResBackBone8xVoxelNeXt(nn.Module):
             'x_conv4': channels[3]
         }
 
+        self.b2 = None
+        if model_cfg.get('B2', {}).get('ENABLED', False):
+            from .b2_modules import DualGroup
+            # Avoid changing the random initialization of the original detection head.
+            with torch.random.fork_rng(devices=[]):
+                self.b2 = DualGroup(channels[2], model_cfg.B2, kwargs['point_cloud_range'], kwargs['voxel_size'])
+
     def bev_out(self, x_conv):
         features_cat = x_conv.features
         indices_cat = x_conv.indices[:, [0, 2, 3]]
@@ -162,6 +169,13 @@ class VoxelResBackBone8xVoxelNeXt(nn.Module):
             batch_size=x_conv.batch_size
         )
         return x_out
+
+    def fuse_multiscale(self, x_conv4, x_conv5, x_conv6):
+        x_conv5.indices[:, 1:] *= 2
+        x_conv6.indices[:, 1:] *= 4
+        x_conv4 = x_conv4.replace_feature(torch.cat([x_conv4.features, x_conv5.features, x_conv6.features]))
+        x_conv4.indices = torch.cat([x_conv4.indices, x_conv5.indices, x_conv6.indices])
+        return self.bev_out(x_conv4), x_conv4
 
     def forward(self, batch_dict):
         """
@@ -187,16 +201,13 @@ class VoxelResBackBone8xVoxelNeXt(nn.Module):
         x_conv1 = self.conv1(x)
         x_conv2 = self.conv2(x_conv1)
         x_conv3 = self.conv3(x_conv2)
+        if self.b2 is not None:
+            x_conv3 = self.b2(x_conv3, batch_dict)
         x_conv4 = self.conv4(x_conv3)
         x_conv5 = self.conv5(x_conv4)
         x_conv6 = self.conv6(x_conv5)
 
-        x_conv5.indices[:, 1:] *= 2
-        x_conv6.indices[:, 1:] *= 4
-        x_conv4 = x_conv4.replace_feature(torch.cat([x_conv4.features, x_conv5.features, x_conv6.features]))
-        x_conv4.indices = torch.cat([x_conv4.indices, x_conv5.indices, x_conv6.indices])
-
-        out = self.bev_out(x_conv4)
+        out, x_conv4 = self.fuse_multiscale(x_conv4, x_conv5, x_conv6)
 
         out = self.conv_out(out)
         out = self.shared_conv(out)

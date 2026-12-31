@@ -243,8 +243,10 @@ class VoxelNeXtHeadMaxPool(nn.Module):
         center_int_float = center_int.float()
 
         dx, dy, dz = gt_boxes[:, 3], gt_boxes[:, 4], gt_boxes[:, 5]
-        dx = dx / self.voxel_size[0] / feature_map_stride
-        dy = dy / self.voxel_size[1] / feature_map_stride
+        # HigherHRNet keeps Gaussian widths in cells constant across resolutions.
+        radius_stride = self.model_cfg.TARGET_ASSIGNER_CONFIG.get('GAUSSIAN_RADIUS_STRIDE', feature_map_stride)
+        dx = dx / self.voxel_size[0] / radius_stride
+        dy = dy / self.voxel_size[1] / radius_stride
 
         radius = centernet_utils.gaussian_radius(dx, dy, min_overlap=gaussian_overlap)
         radius = torch.clamp_min(radius.int(), min=min_radius)

@@ -51,6 +51,8 @@ def train_one_epoch(model, optimizer, train_loader, model_func, lr_scheduler, ac
 
         model.train()
         optimizer.zero_grad()
+        if optim_cfg.get('PASS_EPOCH_TO_MODEL', False):
+            batch['cur_epoch'] = cur_epoch  # Zero-based, including checkpoint resume.
 
         with torch.cuda.amp.autocast(enabled=use_amp):
             loss, tb_dict, disp_dict = model_func(model, batch)

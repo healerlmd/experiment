@@ -1,0 +1,16 @@
+_BASE_CONFIG_: cfgs/osdar23_models/voxelnext_maxpool_classwise_x1536.yaml
+
+MODEL:
+    DENSE_HEAD:
+        NAME: VoxelNeXtHeadC1PointRend
+        C1:
+            ENABLED: True
+            C3_CHANNELS: 64
+            HIDDEN: 256
+            QUERY_FRACTION: 0.10
+            IMPORTANCE_RATIO: 0.75  # training only, inference ranks the entire budget
+            K: 16
+            AUX_WEIGHT: 1.0
+
+OPTIMIZATION:
+    NUM_EPOCHS: 160

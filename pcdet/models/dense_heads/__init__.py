@@ -8,6 +8,9 @@ from .center_head import CenterHead
 from .voxelnext_head import VoxelNeXtHead
 from .voxelnext_head_onnx import VoxelNeXtHeadONNX
 from .voxelnext_head_maxpool import VoxelNeXtHeadMaxPool
+from .voxelnext_head_b1_softsplat import VoxelNeXtHeadB1SoftSplat
+from .voxelnext_head_c1_pointrend import VoxelNeXtHeadC1PointRend
+from .voxelnext_head_c2_higherhrnet import VoxelNeXtHeadC2HigherHRNet
 from .voxelnext_head_iou import VoxelNeXtHeadIoU
 
 
@@ -23,5 +26,8 @@ __all__ = {
     'VoxelNeXtHead': VoxelNeXtHead,
     'VoxelNeXtHeadONNX': VoxelNeXtHeadONNX,
     'VoxelNeXtHeadMaxPool': VoxelNeXtHeadMaxPool,
+    'VoxelNeXtHeadB1SoftSplat': VoxelNeXtHeadB1SoftSplat,
+    'VoxelNeXtHeadC1PointRend': VoxelNeXtHeadC1PointRend,
+    'VoxelNeXtHeadC2HigherHRNet': VoxelNeXtHeadC2HigherHRNet,
     'VoxelNeXtHeadIoU': VoxelNeXtHeadIoU
 }
