@@ -4,6 +4,7 @@ from .spconv_backbone_2d import PillarBackBone8x, PillarRes18BackBone8x
 from .spconv_backbone_focal import VoxelBackBone8xFocal
 from .spconv_backbone_voxelnext import VoxelResBackBone8xVoxelNeXt
 from .spconv_backbone_voxelnext_d1 import VoxelResBackBone8xVoxelNeXtD1
+from .spconv_backbone_voxelnext_d2 import VoxelResBackBone8xVoxelNeXtD2
 from .spconv_backbone_voxelnext_ptv3 import VoxelResBackBone8xVoxelNeXtPTv3
 from .spconv_backbone_voxelnext_stratified import VoxelResBackBone8xVoxelNeXtStratified
 from .spconv_backbone_voxelnext_lion import VoxelResBackBone8xVoxelNeXtLION
@@ -21,6 +22,7 @@ __all__ = {
     'VoxelBackBone8xFocal': VoxelBackBone8xFocal,
     'VoxelResBackBone8xVoxelNeXt': VoxelResBackBone8xVoxelNeXt,
     'VoxelResBackBone8xVoxelNeXtD1': VoxelResBackBone8xVoxelNeXtD1,
+    'VoxelResBackBone8xVoxelNeXtD2': VoxelResBackBone8xVoxelNeXtD2,
     'VoxelResBackBone8xVoxelNeXtPTv3': VoxelResBackBone8xVoxelNeXtPTv3,
     'VoxelResBackBone8xVoxelNeXtStratified': VoxelResBackBone8xVoxelNeXtStratified,
     'VoxelResBackBone8xVoxelNeXtLION': VoxelResBackBone8xVoxelNeXtLION,

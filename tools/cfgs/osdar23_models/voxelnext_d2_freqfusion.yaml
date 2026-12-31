@@ -1,0 +1,15 @@
+_BASE_CONFIG_: cfgs/osdar23_models/voxelnext_maxpool_classwise_x1536.yaml
+
+MODEL:
+    BACKBONE_3D:
+        NAME: VoxelResBackBone8xVoxelNeXtD2
+        D2:
+            ENABLED: True
+            COMPRESS_RATIO: 8
+            LOWPASS_KERNEL: 5
+            HIGHPASS_KERNEL: 3
+            GROUPS: 4
+            SIM_DILATION: 2
+
+OPTIMIZATION:
+    NUM_EPOCHS: 160
